@@ -64,18 +64,23 @@ jobs:
                       || venv/bin/pip install -q torch --index-url https://download.pytorch.org/whl/cpu
                   venv/bin/pip install -q -r requirements.txt
 
+                  # --env-file: uvicorn carga el .env ANTES de importar app. El
+                  # load_dotenv() de app.py corre después de importar los módulos,
+                  # y los que leen variables al importarse (OLLAMA_HABILITADO de
+                  # modelos.py, TEXT_EMBEDDING_MODEL de herramientas.py) se
+                  # quedarían con el default en vez de lo que dice el .env.
                   if pm2 describe constructor-agente-rag >/dev/null 2>&1; then
                       pm2 restart constructor-agente-rag --update-env
                   else
                       pm2 start venv/bin/python --name constructor-agente-rag --interpreter none \
-                          -- -m uvicorn app:app --host 127.0.0.1 --port 8077
+                          -- -m uvicorn app:app --env-file .env --host 127.0.0.1 --port 8077
                   fi
                   pm2 save
 
                   # Que el deploy falle si el API no levanta, en vez de dar verde
                   # con el proceso reiniciándose en bucle.
                   for i in $(seq 1 40); do
-                      if curl -fsS -m 3 http://127.0.0.1:8077/health >/dev/null; then
+                      if curl -fs -m 3 http://127.0.0.1:8077/health >/dev/null; then
                           echo "API arriba en :8077"
                           exit 0
                       fi
