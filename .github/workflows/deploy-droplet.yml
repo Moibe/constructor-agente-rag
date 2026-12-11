@@ -63,6 +63,10 @@ jobs:
                   venv/bin/python -c "import torch" 2>/dev/null \
                       || venv/bin/pip install -q torch --index-url https://download.pytorch.org/whl/cpu
                   venv/bin/pip install -q -r requirements.txt
+                  # unstructured (0.27.x) lee el texto de un PDF con pdfminer sólo si
+                  # está pikepdf. Sin él cree que el PDF no tiene texto y lo manda a
+                  # OCR, que aquí no hay (ver DEPLOY.md → OCR): ningún PDF entraría.
+                  venv/bin/pip install -q pikepdf
 
                   # --env-file: uvicorn carga el .env ANTES de importar app. El
                   # load_dotenv() de app.py corre después de importar los módulos,
