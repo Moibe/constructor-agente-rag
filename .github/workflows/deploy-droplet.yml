@@ -1,0 +1,96 @@
+name: deploy al droplet (API de agentes.moibe.me)
+
+# Copia propia del API en el droplet gradioFish, independiente de la de CSI
+# (CSI se sigue desplegando desde webhook-central; esto no lo toca). Datos
+# propios: su agentes.db, logs.db y chroma/ viven en el checkout del droplet y
+# están en .gitignore, así que el pull nunca los toca.
+#
+# Escucha sólo en 127.0.0.1:8077: nginx le reenvía el /api/* de
+# agentes.moibe.me y asistentes.moibe.me (ver nx-routes).
+#
+# El .env NO lo crea este workflow a propósito (lleva OPENAI_API_KEY,
+# ADMIN_PASSWORD y FUENTES_CLAVE): se crea una sola vez a mano en el droplet.
+
+on:
+    push:
+        branches:
+            - main
+    workflow_dispatch:
+
+concurrency:
+    group: deploy-droplet
+    cancel-in-progress: false
+
+jobs:
+    deploy:
+        name: pull · venv · restart
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: install ssh key
+              run: |
+                  install -m 600 -D /dev/null ~/.ssh/id_rsa
+                  echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_rsa
+                  ssh-keyscan -H ${{ secrets.SSH_HOST }} > ~/.ssh/known_hosts
+
+            - name: deploy en el droplet
+              run: |
+                  ssh ${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }} 'bash -s' <<'EOF'
+                  set -eo pipefail
+
+                  # pm2 vive en nvm y una shell SSH no-interactiva no lo carga sola.
+                  export NVM_DIR="$HOME/.nvm"
+                  . "$NVM_DIR/nvm.sh"
+
+                  APP=~/code/constructor-agente-rag
+                  [ -d "$APP" ] || git clone git@github.com:Moibe/constructor-agente-rag.git "$APP"
+                  cd "$APP"
+                  git checkout main
+                  git pull --ff-only origin main
+
+                  # Sin .env arrancaría sin API key ni FUENTES_CLAVE y fallaría
+                  # después con errores que no apuntan a la causa: mejor cortar aquí.
+                  if [ ! -f .env ]; then
+                      echo "::error::Falta $APP/.env en el droplet"
+                      exit 1
+                  fi
+
+                  [ -d venv ] || python3 -m venv venv
+                  # torch llega por requirements.txt (transformers y
+                  # unstructured_inference), pero el API no lo carga al arrancar.
+                  # La rueda de PyPI para Linux es la de CUDA (varios GB): se
+                  # instala antes la de CPU para que el requirements ya la vea.
+                  venv/bin/python -c "import torch" 2>/dev/null \
+                      || venv/bin/pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+                  venv/bin/pip install -q -r requirements.txt
+
+                  # --env-file: uvicorn carga el .env ANTES de importar app. El
+                  # load_dotenv() de app.py corre después de importar los módulos,
+                  # y los que leen variables al importarse (OLLAMA_HABILITADO de
+                  # modelos.py, TEXT_EMBEDDING_MODEL de herramientas.py) se
+                  # quedarían con el default en vez de lo que dice el .env.
+                  if pm2 describe constructor-agente-rag >/dev/null 2>&1; then
+                      pm2 restart constructor-agente-rag --update-env
+                  else
+                      pm2 start venv/bin/python --name constructor-agente-rag --interpreter none \
+                          -- -m uvicorn app:app --env-file .env --host 127.0.0.1 --port 8077
+                  fi
+                  pm2 save
+
+                  # Que el deploy falle si el API no levanta, en vez de dar verde
+                  # con el proceso reiniciándose en bucle.
+                  for i in $(seq 1 40); do
+                      if curl -fs -m 3 http://127.0.0.1:8077/health >/dev/null; then
+                          echo "API arriba en :8077"
+                          exit 0
+                      fi
+                      sleep 3
+                  done
+                  echo "::error::El API no respondió /health en 2 minutos"
+                  pm2 logs constructor-agente-rag --lines 40 --nostream || true
+                  exit 1
+                  EOF
+
+            - name: cleanup
+              if: always()
+              run: rm -rf ~/.ssh
