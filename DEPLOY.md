@@ -85,9 +85,14 @@ llave de emergencia, `https://agentes.moibe.me/?admin=<ADMIN_PASSWORD>`, y desde
 ## Pendiente: OCR
 
 El droplet tiene **Ubuntu 24.10, ya sin soporte**: `archive.ubuntu.com` da 404
-para `oracular` y `apt` no puede instalar `tesseract-ocr`, `tesseract-ocr-spa`
-ni `poppler-utils`. Sin ellos, los PDFs con texto se leen igual (estrategia
-`fast` de unstructured), pero **un PDF escaneado falla** al ingerirse.
+para `oracular` y `apt` no puede instalar `tesseract-ocr`, `tesseract-ocr-spa`,
+`poppler-utils` ni `libgl1` (la pide `opencv-python`).
+
+Los PDFs con texto se leen igual: unstructured usa la estrategia `fast`
+(pdfminer). Para eso necesita **`pikepdf`**, que el workflow instala aparte
+porque no está en `requirements.txt`. Sin pikepdf, unstructured cree que ningún
+PDF tiene texto y los manda todos a OCR. **Un PDF escaneado sí falla** al
+ingerirse.
 
 Para instalarlos hay que apuntar `/etc/apt/sources.list.d/ubuntu.sources` a
 `old-releases.ubuntu.com` o actualizar el sistema operativo.
